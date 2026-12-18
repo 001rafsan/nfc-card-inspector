@@ -60,7 +60,11 @@ jobs:
           print("Security check passed.")
           EOF
 
-      - name: Smoke test decode_nfc.py (NTAG215 & NDEF)
+      - name: Run NFC decoder unit test suite
+        run: |
+          python3 -m unittest discover -s tests -v
+
+      - name: Smoke test CLI decode_nfc.py
         run: |
           python3 scripts/decode_nfc.py --uid 04A1B2C3D4E5F6 --atqa 0044 --sak 00 --version 0004040201001103 | grep -q "NTAG215"
           python3 scripts/decode_nfc.py --ndef D1010B55046769746875622E636F6D | grep -q "https://github.com"
