@@ -1,0 +1,67 @@
+name: Security Gate & Smoke Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  security-and-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Reject forbidden secret or NFC dump files
+        run: |
+          if find . -maxdepth 4 \( -name ".env" -o -name ".env.*" -o -name "*.pem" -o -name "*.key" -o -name "*.mfd" -o -name "*.dump" -o -name "*.nfc" \) | grep -q .; then
+            echo "ERROR: Forbidden secret or NFC dump file detected."
+            exit 1
+          fi
+
+      - name: Scan for leaked secrets or hardcoded local user paths
+        run: |
+          python3 - <<'EOF'
+          import pathlib, re, sys
+
+          patterns = [
+              ("AWS Key", re.compile(r"AKIA[0-9A-Z]{16}")),
+              ("GitHub Token", re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}")),
+              ("Private Key Header", re.compile(r"BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY")),
+              ("Hardcoded Windows User Path", re.compile(r"[A-Za-z]:\\\\Users\\\\[A-Za-z0-9._-]+")),
+              ("Hardcoded macOS User Path", re.compile(r"/Users/[A-Za-z0-9._-]+/")),
+          ]
+
+          issues = []
+          for p in pathlib.Path(".").rglob("*"):
+              if not p.is_file() or ".git/" in p.as_posix() or ".github/workflows/" in p.as_posix():
+                  continue
+              try:
+                  text = p.read_text(encoding="utf-8", errors="ignore")
+              except Exception:
+                  continue
+              for label, rx in patterns:
+                  if rx.search(text):
+                      issues.append(f"{p}: matched {label}")
+
+          if issues:
+              print("SECURITY CHECK FAILED:")
+              print("\n".join(issues))
+              sys.exit(1)
+          print("Security check passed.")
+          EOF
+
+      - name: Smoke test decode_nfc.py (NTAG215 & NDEF)
+        run: |
+          python3 scripts/decode_nfc.py --uid 04A1B2C3D4E5F6 --atqa 0044 --sak 00 --version 0004040201001103 | grep -q "NTAG215"
+          python3 scripts/decode_nfc.py --ndef D1010B55046769746875622E636F6D | grep -q "https://github.com"
+          echo "All NFC decoder smoke tests passed."
